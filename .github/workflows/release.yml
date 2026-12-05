@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v1.0.0 to build TubeScribe.exe and publish it on the Releases page.
+# Push a tag like v1.0.0 to build MonkScribe.exe and publish it on the Releases page.
 on:
   push:
     tags: ["v*"]
@@ -27,28 +27,28 @@ jobs:
       - name: Run tests
         run: pytest -q
 
-      - name: Build TubeScribe.exe
+      - name: Build MonkScribe.exe
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed
-          --name TubeScribe
+          --name MonkScribe
           --icon assets/icon.ico
           --add-data "assets;assets"
-          tubescribe.py
+          monkscribe.py
 
       - name: Smoke test the exe
         shell: pwsh
         run: |
           $env:QT_QPA_PLATFORM = "offscreen"
-          $p = Start-Process -FilePath dist\TubeScribe.exe -ArgumentList "--smoke-test" -Wait -PassThru
+          $p = Start-Process -FilePath dist\MonkScribe.exe -ArgumentList "--smoke-test" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Smoke test failed with exit code $($p.ExitCode)" }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: TubeScribe-windows
-          path: dist/TubeScribe.exe
+          name: MonkScribe-windows
+          path: dist/MonkScribe.exe
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" dist/TubeScribe.exe --title "TubeScribe ${{ github.ref_name }}" --generate-notes
+        run: gh release create "${{ github.ref_name }}" dist/MonkScribe.exe --title "MonkScribe ${{ github.ref_name }}" --generate-notes

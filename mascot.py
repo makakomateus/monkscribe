@@ -1,4 +1,4 @@
-"""Momo, the TubeScribe logo: a pixel-art monkey with glasses, smoking a joint."""
+"""Momo, the MonkScribe logo: a pixel-art monkey with glasses, smoking a joint."""
 
 from __future__ import annotations
 
@@ -49,18 +49,18 @@ PALETTE = {
     "d": "#c08a62",
     "S": "#f4cfa6",
     "s": "#d9a77c",
-    "G": "#10111c",
-    "L": "#c6dbe6",
+    "G": "#14120f",
+    "L": "#e6dfcf",
     "l": "#ffffff",
-    "E": "#1a1c2c",
+    "E": "#1c1a17",
     "N": "#5a3523",
     "M": "#5a3523",
     "J": "#f4f4f4",
     "j": "#c2c3c7",
-    "O": "#ef7d57",
-    "R": "#ffcd75",
-    "Z": "#94b0c2",
-    "z": "#566c86",
+    "O": "#e08f6a",
+    "R": "#f2c46d",
+    "Z": "#bdb3a4",
+    "z": "#7a7166",
 }
 
 

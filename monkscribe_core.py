@@ -1,4 +1,4 @@
-"""Core logic for TubeScribe: URL parsing, transcript fetching and Markdown output.
+"""Core logic for MonkScribe: URL parsing, transcript fetching and Markdown output.
 
 Kept free of any GUI code so it can be tested and reused from the command line.
 """
@@ -25,7 +25,7 @@ YOUTUBE_HOSTS = {
 }
 PATH_PREFIXES = ("/shorts/", "/embed/", "/live/", "/v/", "/e/")
 HTTP_TIMEOUT_SECONDS = 15
-USER_AGENT = "TubeScribe/1.0"
+USER_AGENT = "MonkScribe/1.1"
 
 MAX_FILENAME_LENGTH = 150
 INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -36,7 +36,7 @@ PARAGRAPH_PAUSE_SECONDS = 2.5
 SENTENCE_END = (".", "!", "?", "…")
 
 
-class TubeScribeError(Exception):
+class MonkScribeError(Exception):
     """An error with a message that is safe to show to the user."""
 
 
@@ -93,7 +93,7 @@ def extract_video_id(text: str) -> str:
                     break
 
     if not VIDEO_ID_RE.match(video_id):
-        raise TubeScribeError("That doesn't look like a YouTube video link.")
+        raise MonkScribeError("That doesn't look like a YouTube video link.")
     return video_id
 
 
@@ -111,7 +111,7 @@ def extract_links(text: str) -> list[str]:
         url = match.group(0).rstrip(".,;:)]}")
         try:
             video_id = extract_video_id(url)
-        except TubeScribeError:
+        except MonkScribeError:
             continue
         if video_id not in seen:
             seen.add(video_id)
@@ -277,24 +277,24 @@ def fetch_transcript(video_id: str, preferred: list[str]) -> Transcript:
         available = list(YouTubeTranscriptApi().list(video_id))
         chosen = pick_transcript(available, preferred)
         if chosen is None:
-            raise TubeScribeError("This video has no captions, so there is no transcript to grab.")
+            raise MonkScribeError("This video has no captions, so there is no transcript to grab.")
         fetched = chosen.fetch()
     except TranscriptsDisabled:
-        raise TubeScribeError("Captions are turned off for this video.") from None
+        raise MonkScribeError("Captions are turned off for this video.") from None
     except NoTranscriptFound:
-        raise TubeScribeError("No transcript was found for this video.") from None
+        raise MonkScribeError("No transcript was found for this video.") from None
     except VideoUnavailable:
-        raise TubeScribeError("This video is unavailable (private, removed or region-locked).") from None
+        raise MonkScribeError("This video is unavailable (private, removed or region-locked).") from None
     except (IpBlocked, RequestBlocked):
-        raise TubeScribeError(
+        raise MonkScribeError(
             "YouTube is blocking requests from your network right now. Try again later or from another connection."
         ) from None
     except YouTubeTranscriptApiException as exc:
-        raise TubeScribeError(f"YouTube refused the request: {type(exc).__name__}") from None
+        raise MonkScribeError(f"YouTube refused the request: {type(exc).__name__}") from None
 
     snippets = tuple(Snippet(s.text, float(s.start), float(s.duration)) for s in fetched.snippets)
     if not snippets:
-        raise TubeScribeError("The transcript for this video is empty.")
+        raise MonkScribeError("The transcript for this video is empty.")
     return Transcript(
         language=clean_language_name(chosen.language),
         language_code=chosen.language_code,

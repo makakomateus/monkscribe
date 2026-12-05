@@ -11,8 +11,8 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButto
 
 import mascot
 import smoke
+from monkscribe_core import extract_links
 from style import BG, STATE_COLORS
-from tubescribe_core import extract_links
 
 ROW_THUMB_SIZE = (56, 32)
 
@@ -152,7 +152,7 @@ class QueueRow(QFrame):
         column.addWidget(self.title)
 
         self.status = QLabel()
-        self.open_button = QPushButton("Open", objectName="link")
+        self.open_button = QPushButton("Open", objectName="small")
         self.open_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_button.clicked.connect(lambda: self.saved_path and open_path(self.saved_path))
         self.open_button.hide()

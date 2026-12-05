@@ -22,11 +22,11 @@ WISP_EVERY = 3
 EXHALE_PER_FRAME = 3
 MAX_PUFFS = 160
 
-EMBER_IDLE = {(22, 15): "#ef7d57", (22, 14): "#ffcd75"}
-EMBER_HIT = {(22, 15): "#ffcd75", (22, 14): "#fff4d6", (23, 15): "#ef7d57", (23, 14): "#b13e53"}
+EMBER_IDLE = {(22, 15): "#e08f6a", (22, 14): "#f2c46d"}
+EMBER_HIT = {(22, 15): "#f2c46d", (22, 14): "#fff4d6", (23, 15): "#e08f6a", (23, 14): "#b5543a"}
 
 # Smoke fades from light to dark grey-blue as it ages, then disappears.
-SMOKE_SHADES = ((0.35, "#c2d3de"), (0.65, "#94b0c2"), (0.9, "#566c86"), (1.0, "#3b4560"))
+SMOKE_SHADES = ((0.35, "#d8d0c4"), (0.65, "#a89f91"), (0.9, "#6b6359"), (1.0, "#433d37"))
 
 
 @dataclass(frozen=True)
@@ -53,7 +53,7 @@ def ember_pixels(frame: int) -> dict[tuple[int, int], str]:
     if is_inhaling(frame) and frame % 2 == 0:
         return dict(EMBER_HIT)
     if is_inhaling(frame):
-        return {**EMBER_HIT, (23, 14): "#ef7d57"}
+        return {**EMBER_HIT, (23, 14): "#e08f6a"}
     return dict(EMBER_IDLE)
 
 

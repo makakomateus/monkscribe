@@ -6,7 +6,7 @@
 #     "youtube-transcript-api>=1.2,<2",
 # ]
 # ///
-"""TubeScribe — queue up YouTube links, get every transcript as its own Markdown file."""
+"""MonkScribe — queue up YouTube links, get every transcript as its own Markdown file."""
 
 from __future__ import annotations
 
@@ -34,11 +34,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from style import BODY_FONT, BODY_PX, MUTED, build_stylesheet
-from style import GREEN as SUCCESS
-from style import RED as ERROR
-from tubescribe_core import (
-    TubeScribeError,
+from monkscribe_core import (
+    MonkScribeError,
     build_markdown,
     extract_links,
     extract_video_id,
@@ -48,9 +45,12 @@ from tubescribe_core import (
     format_timestamp,
     save_markdown,
 )
+from style import BODY_FONT, BODY_PX, MUTED, build_stylesheet
+from style import GREEN as SUCCESS
+from style import RED as ERROR
 from widgets import QueueRow, SmokingMomo, open_path
 
-APP_NAME = "TubeScribe"
+APP_NAME = "MonkScribe"
 # PyInstaller unpacks bundled files to sys._MEIPASS; otherwise use the script folder.
 APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 ICON_PATH = APP_DIR / "assets" / "icon.svg"
@@ -104,7 +104,7 @@ class BatchWorker(QThread):
                 transcript = fetch_transcript(video_id, self._languages)
                 path = save_markdown(self._folder, info, build_markdown(info, transcript, self._timestamps))
                 self.item_done.emit(job.row_id, transcript, path)
-            except TubeScribeError as exc:
+            except MonkScribeError as exc:
                 self.item_failed.emit(job.row_id, str(exc))
             except OSError as exc:
                 self.item_failed.emit(job.row_id, f"Couldn't save or download: {exc.strerror or exc}")
@@ -172,14 +172,19 @@ class MainWindow(QMainWindow):
         self.queue_count = QLabel(objectName="muted")
         head.addWidget(self.queue_count)
         head.addStretch(1)
-        paste = QPushButton("Paste links", objectName="link")
+        head.setSpacing(10)
+        clear = QPushButton("Clear finished")
+        clear.setToolTip("Remove finished and skipped videos from the list")
+        paste = QPushButton("Paste links")
         paste.setToolTip("Add every YouTube link on your clipboard")
-        clear = QPushButton("Clear finished", objectName="link")
-        for button in (paste, clear):
+        add = QPushButton("+ Add video", objectName="add")
+        add.setToolTip("Add another link row (or press Enter in the last row)")
+        for button in (clear, paste, add):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             head.addWidget(button)
-        paste.clicked.connect(self._paste_many)
         clear.clicked.connect(self._clear_finished)
+        paste.clicked.connect(self._paste_many)
+        add.clicked.connect(lambda: self.add_row(focus=True))
         inner.addLayout(head)
 
         self.rows_box = QVBoxLayout()
@@ -192,11 +197,6 @@ class MainWindow(QMainWindow):
         self.scroll.setWidget(holder)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         inner.addWidget(self.scroll, 1)
-
-        add = QPushButton("+ Add video", objectName="link")
-        add.setCursor(Qt.CursorShape.PointingHandCursor)
-        add.clicked.connect(lambda: self.add_row(focus=True))
-        inner.addWidget(add, alignment=Qt.AlignmentFlag.AlignLeft)
         return card
 
     def _build_options_row(self) -> QHBoxLayout:
@@ -210,8 +210,8 @@ class MainWindow(QMainWindow):
         self.lang_edit.setToolTip('Preferred caption languages, e.g. "en" or "pt, en". Falls back to what the video has.')
         self.folder_label = QLabel(objectName="muted")
         self.folder_label.setFixedWidth(FOLDER_LABEL_WIDTH + 8)
-        change = QPushButton("Change", objectName="link")
-        open_folder = QPushButton("Open folder", objectName="link")
+        change = QPushButton("Change", objectName="small")
+        open_folder = QPushButton("Open folder", objectName="small")
         for button in (change, open_folder):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
         change.clicked.connect(self._choose_folder)
@@ -350,7 +350,7 @@ class MainWindow(QMainWindow):
                 continue
             try:
                 video_id = extract_video_id(row.url())
-            except TubeScribeError:
+            except MonkScribeError:
                 row.set_state("failed", "Not a YouTube link")
                 continue
             if video_id in seen:
@@ -483,7 +483,7 @@ class MainWindow(QMainWindow):
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    app.setDesktopFileName("tubescribe")
+    app.setDesktopFileName("monkscribe")
     app.setStyle("Fusion")
     for font_file in sorted(FONTS_DIR.glob("*.ttf")):
         QFontDatabase.addApplicationFont(str(font_file))

@@ -6,10 +6,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tubescribe_core import (
+from monkscribe_core import (
+    MonkScribeError,
     Snippet,
     Transcript,
-    TubeScribeError,
     VideoInfo,
     build_markdown,
     clean_language_name,
@@ -51,7 +51,7 @@ def test_extract_video_id_accepts_common_url_shapes(url):
     ["", "hello", "https://vimeo.com/123", "https://www.youtube.com/watch?v=short", "https://evil.com/watch?v=" + VID],
 )
 def test_extract_video_id_rejects_non_youtube(bad):
-    with pytest.raises(TubeScribeError):
+    with pytest.raises(MonkScribeError):
         extract_video_id(bad)
 
 

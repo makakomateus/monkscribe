@@ -1,8 +1,8 @@
-# TubeScribe
+# MonkScribe
 
 Paste a pile of YouTube links, press **Transcribe**, and get every video's full transcript saved as its own clean Markdown file. Retro pixel look, starring Momo.
 
-![TubeScribe screenshot](assets/screenshot.png)
+![MonkScribe screenshot](assets/screenshot.png)
 
 ## Features
 
@@ -17,7 +17,7 @@ Paste a pile of YouTube links, press **Transcribe**, and get every video's full 
 
 ## Download (Windows)
 
-Grab **TubeScribe.exe** from the [latest release](https://github.com/makakomateus/tubescribe/releases/latest) and double-click it. No install needed.
+Grab **MonkScribe.exe** from the [latest release](https://github.com/makakomateus/tubescribe/releases/latest) and double-click it. No install needed.
 
 Windows may show a SmartScreen warning because the app isn't code-signed. Click **More info → Run anyway**.
 
@@ -33,7 +33,7 @@ Windows may show a SmartScreen warning because the app isn't code-signed. Click 
 ```bash
 git clone https://github.com/makakomateus/tubescribe.git
 cd tubescribe
-uv run --script tubescribe.py
+uv run --script monkscribe.py
 ```
 
 On Linux you can add it to your app launcher (Omarchy, GNOME, KDE…):
