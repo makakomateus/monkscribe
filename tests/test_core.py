@@ -13,6 +13,7 @@ from tubescribe_core import (
     VideoInfo,
     build_markdown,
     clean_language_name,
+    extract_links,
     extract_video_id,
     format_timestamp,
     group_paragraphs,
@@ -93,7 +94,15 @@ def test_build_markdown_with_timestamps():
     md = build_markdown(info, transcript, with_timestamps=True)
     assert md.startswith("# My Video\n")
     assert "English (auto-generated)" in md
-    assert f"[01:05](https://youtu.be/{VID}?t=65) Hi there." in md
+    assert "**[01:05]** Hi there." in md
+    assert md.count("youtu") == 1  # the video link appears once, in the header
+
+
+def test_build_markdown_without_timestamps_is_plain_text():
+    info = VideoInfo(VID, "My Video", "Chan", f"https://www.youtube.com/watch?v={VID}")
+    transcript = Transcript("English", "en", False, (Snippet("Hi there.", 65, 2),))
+    md = build_markdown(info, transcript, with_timestamps=False)
+    assert md.endswith("## Transcript\n\nHi there.\n")
 
 
 @dataclass
@@ -112,3 +121,21 @@ def test_pick_transcript_prefers_language_then_manual():
 def test_clean_language_name_drops_auto_generated_suffix():
     assert clean_language_name("English (auto-generated)") == "English"
     assert clean_language_name("Portuguese (Brazil)") == "Portuguese (Brazil)"
+
+
+def test_extract_links_finds_many_links_in_messy_text():
+    text = (
+        f"watch this https://youtu.be/{VID}, and https://www.youtube.com/watch?v=jNQXAC9IVRw\n"
+        f"dupe: youtube.com/watch?v={VID} (shorts: https://youtube.com/shorts/abcdefghijk)."
+    )
+    assert extract_links(text) == [
+        f"https://youtu.be/{VID}",
+        "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+        "https://youtube.com/shorts/abcdefghijk",
+    ]
+
+
+def test_extract_links_bare_id_and_garbage():
+    assert extract_links(VID) == [VID]
+    assert extract_links("transcripts and other words") == []
+    assert extract_links("https://vimeo.com/123 https://youtube.com/watch?v=bad") == []

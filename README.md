@@ -1,17 +1,20 @@
 # TubeScribe
 
-Paste a YouTube link, get the whole transcript saved as a clean Markdown file named after the video.
+Queue up YouTube links, hit **START MISSION**, and get every video's full transcript saved as its own clean Markdown file. Your guide is Momo, a monkey with glasses who levels up with you.
 
 ![TubeScribe screenshot](assets/screenshot.png)
 
 ## Features
 
-- Works with any YouTube link: `watch?v=`, `youtu.be`, Shorts, live, embeds, or a bare video ID
-- Saves `<Video Title>.md` with the channel, link and the full transcript in readable paragraphs
-- Optional clickable `[mm:ss]` timestamps that jump to that moment in the video
-- Picks your preferred caption language (e.g. `en` or `pt, en`), human-made captions first, auto-generated as fallback
-- Thumbnail, word count and length preview, copy-to-clipboard, open file/folder
-- Remembers your save folder and settings
+- **Mission queue**: add as many videos as you like with **＋ Add another video**, or paste a whole list of links at once (into any row, or with **📋 Paste links**). Duplicates and bad links are flagged.
+- Every video becomes its own `<Video Title>.md` in one folder, with the channel and link at the top and the transcript in readable paragraphs.
+- Works with `watch?v=`, `youtu.be`, Shorts, live and embed links.
+- Optional plain `[mm:ss]` timestamps per paragraph (off by default).
+- Picks your preferred caption language (e.g. `en` or `pt, en`), human-made captions first, auto-generated as fallback.
+- **Game mode**: earn XP for every transcript (bonus XP for long videos and multi-video combos), level up through ten monkey ranks, keep a daily streak, and unlock 9 achievements. Confetti included.
+- Remembers your save folder, settings and progress.
+
+**Shortcuts:** `Enter` in the last row adds a new row · `Ctrl+Enter` starts the mission.
 
 ## Download (Windows)
 
@@ -52,7 +55,7 @@ On Linux you can add it to your app launcher (Omarchy, GNOME, KDE…):
 
 ## Transcript
 
-[00:01](https://youtu.be/jNQXAC9IVRw?t=1) All right, so here we are, in front of the elephants...
+All right, so here we are, in front of the elephants...
 ```
 
 ## Limitations

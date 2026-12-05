@@ -97,6 +97,31 @@ def extract_video_id(text: str) -> str:
     return video_id
 
 
+LINK_RE = re.compile(
+    r"(?:https?://)?(?:www\.|m\.|music\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)/[^\s<>\"']+",
+    re.IGNORECASE,
+)
+
+
+def extract_links(text: str) -> list[str]:
+    """Find every YouTube video link in a block of text, in order, without duplicates."""
+    links: list[str] = []
+    seen: set[str] = set()
+    for match in LINK_RE.finditer(text):
+        url = match.group(0).rstrip(".,;:)]}")
+        try:
+            video_id = extract_video_id(url)
+        except TubeScribeError:
+            continue
+        if video_id not in seen:
+            seen.add(video_id)
+            links.append(url)
+    stripped = text.strip()
+    if not links and VIDEO_ID_RE.match(stripped):
+        links.append(stripped)
+    return links
+
+
 def sanitize_filename(title: str) -> str:
     """Turn a video title into a safe file name (without extension)."""
     cleaned = INVALID_FILENAME_CHARS.sub(" ", title)
@@ -184,8 +209,7 @@ def build_markdown(info: VideoInfo, transcript: Transcript, with_timestamps: boo
     ]
     for start, text in group_paragraphs(transcript.snippets):
         if with_timestamps:
-            link = f"https://youtu.be/{info.video_id}?t={int(start)}"
-            lines.append(f"[{format_timestamp(start)}]({link}) {text}")
+            lines.append(f"**[{format_timestamp(start)}]** {text}")
         else:
             lines.append(text)
         lines.append("")

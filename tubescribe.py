@@ -6,15 +6,19 @@
 #     "youtube-transcript-api>=1.2,<2",
 # ]
 # ///
-"""TubeScribe — paste a YouTube link, get the full transcript as a Markdown file."""
+"""TubeScribe — queue up YouTube links, get every transcript as its own Markdown file."""
 
 from __future__ import annotations
 
+import datetime as dt
+import itertools
 import sys
+import threading
+from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QStandardPaths, Qt, QThread, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QIcon, QPainter, QPainterPath, QPixmap
+from PySide6.QtCore import QSettings, QStandardPaths, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QGuiApplication, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -25,19 +29,20 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
-    QPlainTextEdit,
     QProgressBar,
     QPushButton,
-    QSizePolicy,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
+import gamification as game
+from mascot import MascotWidget, random_quip
+from style import build_stylesheet
 from tubescribe_core import (
-    Transcript,
     TubeScribeError,
-    VideoInfo,
     build_markdown,
+    extract_links,
     extract_video_id,
     fetch_thumbnail,
     fetch_transcript,
@@ -45,321 +50,508 @@ from tubescribe_core import (
     format_timestamp,
     save_markdown,
 )
+from widgets import AchievementsDialog, ConfettiOverlay, QueueRow, ToastManager, open_path
 
 APP_NAME = "TubeScribe"
 # PyInstaller unpacks bundled files to sys._MEIPASS; otherwise use the script folder.
 APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 ICON_PATH = APP_DIR / "assets" / "icon.svg"
-THUMB_SIZE = (208, 117)
-THUMB_RADIUS = 10
-DEFAULT_LANGUAGES = "en"
-FOLDER_LABEL_WIDTH = 230
 CHECK_PATH = APP_DIR / "assets" / "check.svg"
-
-STYLE = """
-* { font-size: 10.5pt; color: #e6e8ee; }
-QMainWindow, #root { background: #0e1014; }
-#title { font-size: 22pt; font-weight: 700; color: #ffffff; }
-#subtitle { color: #8b93a7; }
-#card { background: #161920; border: 1px solid #242832; border-radius: 14px; }
-#videoTitle { font-size: 13pt; font-weight: 600; color: #ffffff; }
-#chip { background: #222632; border-radius: 9px; padding: 3px 9px; color: #b9c0d0; font-size: 9pt; }
-#sectionLabel { color: #8b93a7; font-size: 9pt; font-weight: 600; letter-spacing: 1px; }
-QLineEdit {
-    background: #0e1014; border: 1px solid #2a2f3b; border-radius: 10px;
-    padding: 10px 12px; selection-background-color: #ff4d5e;
-}
-QLineEdit:focus { border: 1px solid #ff4d5e; }
-QLineEdit#url { font-size: 11.5pt; padding: 12px 14px; }
-QLineEdit#lang { padding: 5px 10px; border-radius: 8px; }
-QPushButton {
-    background: #222632; border: 1px solid #2c313d; border-radius: 10px; padding: 9px 16px;
-}
-QPushButton:hover { background: #2a2f3c; }
-QPushButton:pressed { background: #1c1f28; }
-QPushButton:disabled { color: #5b6273; background: #1a1d25; border-color: #20242d; }
-QPushButton#primary {
-    background: #ff4d5e; border: none; color: #ffffff; font-weight: 700; padding: 11px 22px;
-}
-QPushButton#primary:hover { background: #ff6676; }
-QPushButton#primary:pressed { background: #e0354a; }
-QPushButton#primary:disabled { background: #5a2a31; color: #c9a3a9; }
-QPushButton#ghost { background: transparent; border: none; color: #ff7887; padding: 4px 6px; }
-QPushButton#ghost:hover { color: #ffa0aa; }
-QCheckBox { spacing: 8px; }
-QCheckBox::indicator {
-    width: 18px; height: 18px; border-radius: 5px; border: 1px solid #3a404e; background: #0e1014;
-}
-QCheckBox::indicator:checked { background: #ff4d5e; border-color: #ff4d5e; image: url("@CHECK@"); }
-QPlainTextEdit {
-    background: #0e1014; border: 1px solid #242832; border-radius: 10px; padding: 10px;
-    font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace; font-size: 10pt;
-    color: #c9cfdc; selection-background-color: #ff4d5e;
-}
-QProgressBar { background: #1c1f28; border: none; border-radius: 2px; max-height: 4px; }
-QProgressBar::chunk { background: #ff4d5e; border-radius: 2px; }
-QScrollBar:vertical { background: transparent; width: 10px; margin: 4px; }
-QScrollBar::handle:vertical { background: #2c313d; border-radius: 3px; min-height: 30px; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-"""
+DEFAULT_LANGUAGES = "en"
+FOLDER_LABEL_WIDTH = 240
+SECONDS_BETWEEN_VIDEOS = 1.0
+HAPPY_MOOD_MS = 2200
+MAX_QUEUE_ROWS = 200
 
 
-def rounded_pixmap(data: bytes | None) -> QPixmap:
-    width, height = THUMB_SIZE
-    result = QPixmap(width, height)
-    result.fill(Qt.GlobalColor.transparent)
-    source = QPixmap()
-    if data:
-        source.loadFromData(data)
-
-    painter = QPainter(result)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    path = QPainterPath()
-    path.addRoundedRect(0, 0, width, height, THUMB_RADIUS, THUMB_RADIUS)
-    painter.setClipPath(path)
-    if source.isNull():
-        painter.fillRect(0, 0, width, height, Qt.GlobalColor.black)
-    else:
-        scaled = source.scaled(
-            width,
-            height,
-            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-            Qt.TransformationMode.SmoothTransformation,
-        )
-        painter.drawPixmap((width - scaled.width()) // 2, (height - scaled.height()) // 2, scaled)
-    painter.end()
-    return result
+def compact_number(value: float) -> str:
+    if value >= 1_000_000:
+        return f"{value / 1_000_000:.1f}M"
+    if value >= 1_000:
+        return f"{value / 1_000:.1f}K"
+    return f"{int(value)}"
 
 
-class FetchWorker(QThread):
-    progress = Signal(str)
-    info_ready = Signal(object, object)  # VideoInfo, thumbnail bytes | None
-    done = Signal(object, object, str)  # Transcript, saved Path, markdown
-    failed = Signal(str)
+@dataclass(frozen=True)
+class Job:
+    row_id: int
+    url: str
 
-    def __init__(self, url: str, folder: Path, languages: list[str], timestamps: bool) -> None:
+
+class BatchWorker(QThread):
+    """Transcribes queued videos one by one, pausing briefly between them to stay polite to YouTube."""
+
+    item_started = Signal(int)
+    item_info = Signal(int, object, object)  # row id, VideoInfo, thumbnail bytes
+    item_done = Signal(int, object, object)  # row id, Transcript, saved Path
+    item_failed = Signal(int, str)
+
+    def __init__(self, jobs: list[Job], folder: Path, languages: list[str], timestamps: bool) -> None:
         super().__init__()
-        self._url = url
+        self._jobs = jobs
         self._folder = folder
         self._languages = languages
         self._timestamps = timestamps
+        self._stop = threading.Event()
+
+    def stop(self) -> None:
+        self._stop.set()
 
     def run(self) -> None:
-        try:
-            video_id = extract_video_id(self._url)
-            self.progress.emit("Looking up the video…")
-            info = fetch_video_info(video_id)
-            self.info_ready.emit(info, fetch_thumbnail(video_id))
-            self.progress.emit("Downloading the transcript…")
-            transcript = fetch_transcript(video_id, self._languages)
-            markdown = build_markdown(info, transcript, self._timestamps)
-            path = save_markdown(self._folder, info, markdown)
-            self.done.emit(transcript, path, markdown)
-        except TubeScribeError as exc:
-            self.failed.emit(str(exc))
-        except OSError as exc:
-            self.failed.emit(f"Couldn't save or download: {exc.strerror or exc}")
-        except Exception as exc:  # noqa: BLE001 - last-resort guard so the UI never hangs
-            self.failed.emit(f"Something unexpected went wrong: {exc}")
+        for index, job in enumerate(self._jobs):
+            if self._stop.is_set() or (index and self._stop.wait(SECONDS_BETWEEN_VIDEOS)):
+                return
+            self.item_started.emit(job.row_id)
+            try:
+                video_id = extract_video_id(job.url)
+                info = fetch_video_info(video_id)
+                self.item_info.emit(job.row_id, info, fetch_thumbnail(video_id))
+                transcript = fetch_transcript(video_id, self._languages)
+                path = save_markdown(self._folder, info, build_markdown(info, transcript, self._timestamps))
+                self.item_done.emit(job.row_id, transcript, path)
+            except TubeScribeError as exc:
+                self.item_failed.emit(job.row_id, str(exc))
+            except OSError as exc:
+                self.item_failed.emit(job.row_id, f"Couldn't save or download: {exc.strerror or exc}")
+            except Exception as exc:  # noqa: BLE001 - one bad video must not kill the whole mission
+                self.item_failed.emit(job.row_id, f"Unexpected error: {exc}")
 
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.settings = QSettings(APP_NAME, APP_NAME)
-        self.worker: FetchWorker | None = None
-        self.saved_path: Path | None = None
+        self.stats = game.stats_from_json(self.settings.value("stats", "", type=str))
+        self.rows: list[QueueRow] = []
+        self._ids = itertools.count(1)
+        self.worker: BatchWorker | None = None
+        self.mission_total = 0
+        self.mission_finished = 0
+        self.mission_successes = 0
+        self.mission_xp = 0
 
         self.setWindowTitle(APP_NAME)
-        self.resize(860, 760)
-        self.setMinimumSize(640, 560)
+        self.resize(980, 820)
+        self.setMinimumSize(760, 640)
 
         root = QWidget(objectName="root")
+        root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(32, 28, 32, 24)
-        layout.setSpacing(18)
+        layout.setContentsMargins(28, 22, 28, 22)
+        layout.setSpacing(16)
         self.setCentralWidget(root)
 
-        layout.addLayout(self._build_header())
-        layout.addWidget(self._build_input_card())
-        layout.addWidget(self._build_video_card())
-        layout.addWidget(self._build_preview_card(), 1)
-        layout.addLayout(self._build_footer())
+        layout.addWidget(self._build_hud())
+        layout.addWidget(self._build_queue_card(), 1)
+        layout.addWidget(self._build_options_card())
+        layout.addLayout(self._build_action_bar())
 
-        self._show_empty_state()
+        self.confetti = ConfettiOverlay(root)
+        self.toasts = ToastManager(root)
+        self._mood_timer = QTimer(self, singleShot=True, timeout=self._mood_after_happy)
+        QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.start_mission)
+
+        self.add_row()
+        self._refresh_hud()
+        self._say("idle")
         self._prefill_from_clipboard()
 
-    # ----------------------------------------------------------------- layout
-
-    def _build_header(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.setSpacing(14)
-        icon = QLabel()
-        icon.setPixmap(QIcon(str(ICON_PATH)).pixmap(44, 44))
-        text = QVBoxLayout()
-        text.setSpacing(0)
-        text.addWidget(QLabel(APP_NAME, objectName="title"))
-        text.addWidget(QLabel("Paste a YouTube link. Get the whole transcript as a Markdown file.", objectName="subtitle"))
-        row.addWidget(icon)
-        row.addLayout(text, 1)
-        return row
+    # ---------------------------------------------------------------- layout
 
     def _card(self) -> tuple[QFrame, QVBoxLayout]:
         card = QFrame(objectName="card")
-        shadow = QGraphicsDropShadowEffect(blurRadius=28, xOffset=0, yOffset=6)
+        shadow = QGraphicsDropShadowEffect(blurRadius=30, xOffset=0, yOffset=8)
         shadow.setColor(Qt.GlobalColor.black)
         card.setGraphicsEffect(shadow)
         inner = QVBoxLayout(card)
-        inner.setContentsMargins(20, 18, 20, 18)
-        inner.setSpacing(12)
+        inner.setContentsMargins(20, 16, 20, 16)
+        inner.setSpacing(10)
         return card, inner
 
-    def _build_input_card(self) -> QFrame:
-        card, inner = self._card()
-
-        url_row = QHBoxLayout()
-        url_row.setSpacing(10)
-        self.url_edit = QLineEdit(objectName="url")
-        self.url_edit.setPlaceholderText("https://www.youtube.com/watch?v=…")
-        self.url_edit.setClearButtonEnabled(True)
-        self.url_edit.returnPressed.connect(self.start_fetch)
-        paste = QPushButton("Paste")
-        paste.setCursor(Qt.CursorShape.PointingHandCursor)
-        paste.clicked.connect(self._paste)
-        self.go_button = QPushButton("Get transcript", objectName="primary")
-        self.go_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.go_button.clicked.connect(self.start_fetch)
-        url_row.addWidget(self.url_edit, 1)
-        url_row.addWidget(paste)
-        url_row.addWidget(self.go_button)
-        inner.addLayout(url_row)
-
-        options = QHBoxLayout()
-        options.setSpacing(16)
-        self.timestamps = QCheckBox("Timestamps")
-        self.timestamps.setChecked(self.settings.value("timestamps", True, type=bool))
-        self.timestamps.setToolTip("Start each paragraph with a clickable [mm:ss] link to that moment in the video")
-
-        lang_label = self._muted("Language")
-        self.lang_edit = QLineEdit(self.settings.value("languages", DEFAULT_LANGUAGES, type=str), objectName="lang")
-        self.lang_edit.setFixedWidth(110)
-        self.lang_edit.setToolTip("Preferred caption languages, e.g. \"en\" or \"pt, en\". Falls back to whatever the video has.")
-
-        self.folder_label = self._muted("")
-        self.folder_label.setFixedWidth(FOLDER_LABEL_WIDTH + 8)
-        self.folder_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        change = QPushButton("Change folder", objectName="ghost")
-        change.setCursor(Qt.CursorShape.PointingHandCursor)
-        change.clicked.connect(self._choose_folder)
-        self._set_folder(Path(self.settings.value("folder", self._default_folder(), type=str)))
-
-        options.addWidget(self.timestamps)
-        options.addSpacing(6)
-        options.addWidget(lang_label)
-        options.addWidget(self.lang_edit)
-        options.addStretch(1)
-        options.addWidget(self._muted("Save to"))
-        options.addWidget(self.folder_label)
-        options.addWidget(change)
-        inner.addLayout(options)
-        return card
-
-    def _build_video_card(self) -> QFrame:
+    def _build_hud(self) -> QFrame:
         card, inner = self._card()
         row = QHBoxLayout()
-        row.setSpacing(18)
-        self.thumb = QLabel()
-        self.thumb.setFixedSize(*THUMB_SIZE)
-        details = QVBoxLayout()
-        details.setSpacing(6)
-        self.video_title = QLabel(objectName="videoTitle")
-        self.video_title.setWordWrap(True)
-        self.video_channel = self._muted("")
+        row.setSpacing(16)
+
+        self.mascot = MascotWidget(118)
+        bubble_column = QVBoxLayout()
+        bubble_column.setSpacing(6)
+        bubble_column.addWidget(QLabel(APP_NAME, objectName="appTitle"))
+        self.bubble = QLabel(objectName="bubble")
+        self.bubble.setWordWrap(True)
+        self.bubble.setMinimumWidth(260)
+        bubble_column.addWidget(self.bubble)
+        bubble_column.addStretch(1)
+
+        player = QVBoxLayout()
+        player.setSpacing(8)
+        level_row = QHBoxLayout()
+        level_row.setSpacing(10)
+        self.level_badge = QLabel(objectName="levelBadge")
+        self.level_title = QLabel(objectName="levelTitle")
+        level_row.addWidget(self.level_badge)
+        level_row.addWidget(self.level_title, 1)
+        self.xp_bar = QProgressBar()
         chips = QHBoxLayout()
-        chips.setSpacing(6)
-        self.chip_lang = QLabel(objectName="chip")
+        chips.setSpacing(8)
+        self.chip_videos = QLabel(objectName="chip")
         self.chip_words = QLabel(objectName="chip")
-        self.chip_length = QLabel(objectName="chip")
-        for chip in (self.chip_lang, self.chip_words, self.chip_length):
-            chips.addWidget(chip)
+        self.chip_streak = QLabel(objectName="chip")
+        self.trophy_button = QPushButton()
+        self.trophy_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.trophy_button.setToolTip("See your achievements")
+        self.trophy_button.clicked.connect(self._show_achievements)
+        for widget in (self.chip_videos, self.chip_words, self.chip_streak, self.trophy_button):
+            chips.addWidget(widget)
         chips.addStretch(1)
-        details.addStretch(1)
-        details.addWidget(self.video_title)
-        details.addWidget(self.video_channel)
-        details.addSpacing(4)
-        details.addLayout(chips)
-        details.addStretch(1)
-        row.addWidget(self.thumb)
-        row.addLayout(details, 1)
+        player.addStretch(1)
+        player.addLayout(level_row)
+        player.addWidget(self.xp_bar)
+        player.addLayout(chips)
+        player.addStretch(1)
+
+        row.addWidget(self.mascot, alignment=Qt.AlignmentFlag.AlignVCenter)
+        row.addLayout(bubble_column, 4)
+        row.addLayout(player, 5)
         inner.addLayout(row)
         return card
 
-    def _build_preview_card(self) -> QFrame:
+    def _build_queue_card(self) -> QFrame:
         card, inner = self._card()
         head = QHBoxLayout()
-        head.addWidget(QLabel("PREVIEW", objectName="sectionLabel"))
+        head.addWidget(QLabel("MISSION QUEUE", objectName="sectionTitle"))
+        self.queue_count = QLabel(objectName="muted")
+        head.addWidget(self.queue_count)
         head.addStretch(1)
-        self.copy_button = QPushButton("Copy Markdown", objectName="ghost")
-        self.copy_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.copy_button.clicked.connect(self._copy)
-        head.addWidget(self.copy_button)
+        paste_many = QPushButton("📋 Paste links", objectName="ghost")
+        paste_many.setToolTip("Add every YouTube link on your clipboard")
+        clear_done = QPushButton("🧹 Clear finished", objectName="ghost")
+        for button in (paste_many, clear_done):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            head.addWidget(button)
+        paste_many.clicked.connect(self._paste_many)
+        clear_done.clicked.connect(self._clear_finished)
         inner.addLayout(head)
-        self.preview = QPlainTextEdit(readOnly=True)
-        self.preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        inner.addWidget(self.preview, 1)
+
+        self.rows_box = QVBoxLayout()
+        self.rows_box.setSpacing(6)
+        self.rows_box.addStretch(1)
+        holder = QWidget()
+        holder.setLayout(self.rows_box)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setWidget(holder)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        inner.addWidget(self.scroll, 1)
+
+        self.add_button = QPushButton("＋  Add another video", objectName="add")
+        self.add_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_button.clicked.connect(lambda: self.add_row(focus=True))
+        inner.addWidget(self.add_button)
         return card
 
-    def _build_footer(self) -> QVBoxLayout:
-        column = QVBoxLayout()
-        column.setSpacing(10)
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 0)
-        self.progress.setTextVisible(False)
-        self.progress.hide()
-        column.addWidget(self.progress)
-
+    def _build_options_card(self) -> QFrame:
+        card, inner = self._card()
         row = QHBoxLayout()
-        self.status = QLabel()
-        self.status.setWordWrap(True)
-        self.open_file = QPushButton("Open file")
-        self.open_folder = QPushButton("Open folder")
-        for button in (self.open_file, self.open_folder):
+        row.setSpacing(14)
+        self.timestamps = QCheckBox("Timestamps")
+        self.timestamps.setChecked(self.settings.value("timestamps_v2", False, type=bool))
+        self.timestamps.setToolTip("Start each paragraph with a plain [mm:ss] marker")
+        self.lang_edit = QLineEdit(self.settings.value("languages", DEFAULT_LANGUAGES, type=str), objectName="lang")
+        self.lang_edit.setFixedWidth(100)
+        self.lang_edit.setToolTip('Preferred caption languages, e.g. "en" or "pt, en". Falls back to what the video has.')
+        self.folder_label = QLabel(objectName="muted")
+        self.folder_label.setFixedWidth(FOLDER_LABEL_WIDTH + 8)
+        change = QPushButton("Change", objectName="ghost")
+        open_folder = QPushButton("📂 Open", objectName="ghost")
+        for button in (change, open_folder):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.open_file.clicked.connect(lambda: self._open(self.saved_path))
-        self.open_folder.clicked.connect(lambda: self._open(self.saved_path.parent if self.saved_path else self.folder))
-        row.addWidget(self.status, 1)
-        row.addWidget(self.open_folder)
-        row.addWidget(self.open_file)
-        column.addLayout(row)
-        return column
+        change.clicked.connect(self._choose_folder)
+        open_folder.clicked.connect(self._open_folder)
+        self._set_folder(Path(self.settings.value("folder", self._default_folder(), type=str)))
 
-    @staticmethod
-    def _muted(text: str) -> QLabel:
-        label = QLabel(text)
-        label.setStyleSheet("color: #8b93a7;")
-        return label
+        row.addWidget(self.timestamps)
+        row.addWidget(QLabel("Language", objectName="muted"))
+        row.addWidget(self.lang_edit)
+        row.addStretch(1)
+        row.addWidget(QLabel("Save to", objectName="muted"))
+        row.addWidget(self.folder_label)
+        row.addWidget(change)
+        row.addWidget(open_folder)
+        inner.addLayout(row)
+        return card
 
-    # ------------------------------------------------------------------ state
+    def _build_action_bar(self) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.setSpacing(14)
+        column = QVBoxLayout()
+        column.setSpacing(6)
+        self.mission_label = QLabel(objectName="muted")
+        self.mission_bar = QProgressBar(objectName="mission")
+        self.mission_bar.setRange(0, 1)
+        self.mission_bar.setValue(0)
+        self.mission_bar.setFormat("Ready for launch")
+        column.addWidget(self.mission_label)
+        column.addWidget(self.mission_bar)
+        self.stop_button = QPushButton("■ STOP", objectName="stop")
+        self.stop_button.setEnabled(False)
+        self.stop_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.stop_button.clicked.connect(self._stop_mission)
+        self.start_button = QPushButton("▶  START MISSION", objectName="start")
+        self.start_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.start_button.setToolTip("Transcribe every video in the queue (Ctrl+Enter)")
+        self.start_button.clicked.connect(self.start_mission)
+        row.addLayout(column, 1)
+        row.addWidget(self.stop_button)
+        row.addWidget(self.start_button)
+        return row
 
-    def _show_empty_state(self) -> None:
-        self.thumb.setPixmap(rounded_pixmap(None))
-        self.video_title.setText("No video yet")
-        self.video_channel.setText("Paste a link above and hit Enter.")
-        for chip in (self.chip_lang, self.chip_words, self.chip_length):
-            chip.hide()
-        self.preview.setPlaceholderText("The Markdown transcript will show up here.")
-        self.copy_button.setEnabled(False)
-        self.open_file.setEnabled(False)
-        self._set_status("Ready.", "#8b93a7")
+    # ----------------------------------------------------------- queue rows
 
-    def _set_status(self, text: str, color: str) -> None:
-        self.status.setText(f'<span style="color:{color}">●</span>&nbsp;&nbsp;{text}')
+    def add_row(self, url: str = "", focus: bool = False) -> QueueRow | None:
+        if len(self.rows) >= MAX_QUEUE_ROWS:
+            self._say("sad", f"Whoa, {MAX_QUEUE_ROWS} videos is my limit per queue!")
+            return None
+        row = QueueRow(next(self._ids), url)
+        row.remove_requested.connect(self._remove_row)
+        row.many_pasted.connect(self._spread_links)
+        row.enter_pressed.connect(self._on_row_enter)
+        row.edit.textChanged.connect(self._refresh_queue_count)
+        self.rows_box.insertWidget(self.rows_box.count() - 1, row)
+        self.rows.append(row)
+        self._renumber()
+        if focus:
+            row.edit.setFocus()
+            QTimer.singleShot(0, lambda: self.scroll.ensureWidgetVisible(row))
+        return row
 
-    def _set_busy(self, busy: bool) -> None:
-        self.go_button.setEnabled(not busy)
-        self.url_edit.setEnabled(not busy)
-        self.go_button.setText("Working…" if busy else "Get transcript")
-        self.progress.setVisible(busy)
+    def _remove_row(self, row: QueueRow) -> None:
+        if row.state in ("queued", "running"):
+            return
+        if len(self.rows) == 1:
+            row.edit.clear()
+            row.reset()
+            return
+        self.rows.remove(row)
+        row.deleteLater()
+        self._renumber()
+
+    def _renumber(self) -> None:
+        for index, row in enumerate(self.rows, start=1):
+            row.set_index(index)
+        self._refresh_queue_count()
+
+    def _refresh_queue_count(self) -> None:
+        filled = sum(1 for r in self.rows if r.url())
+        self.queue_count.setText(f"· {filled} video{'s' if filled != 1 else ''}")
+
+    def _empty_rows(self) -> list[QueueRow]:
+        return [r for r in self.rows if not r.url() and r.state == "idle"]
+
+    def _spread_links(self, origin: QueueRow | None, links: list[str]) -> None:
+        targets = self._empty_rows()
+        if origin is not None and origin in targets:
+            targets.remove(origin)
+            targets.insert(0, origin)
+        added = 0
+        for link in links:
+            if targets:
+                targets.pop(0).edit.setText(link)
+            elif self.add_row(link) is None:
+                break
+            added += 1
+        if not self._empty_rows():
+            self.add_row()
+        self._say("happy", f"Added {added} video{'s' if added != 1 else ''} to the queue! 🍌")
+        self._mood_timer.start(HAPPY_MOOD_MS)
+
+    def _paste_many(self) -> None:
+        links = extract_links(QGuiApplication.clipboard().text())
+        if not links:
+            self._say("sad", "I couldn't find any YouTube links on your clipboard.")
+            return
+        self._spread_links(None, links)
+
+    def _on_row_enter(self, row: QueueRow) -> None:
+        if row is self.rows[-1] and row.url():
+            self.add_row(focus=True)
+            return
+        index = self.rows.index(row)
+        if index + 1 < len(self.rows):
+            self.rows[index + 1].edit.setFocus()
+
+    def _clear_finished(self) -> None:
+        for row in [r for r in self.rows if r.state in ("done", "skipped")]:
+            self._remove_row(row)
+
+    def _prefill_from_clipboard(self) -> None:
+        links = extract_links(QGuiApplication.clipboard().text())
+        if links and all("/" in link for link in links):
+            self._spread_links(self.rows[0], links)
+
+    # -------------------------------------------------------------- mission
+
+    def start_mission(self) -> None:
+        if self.worker is not None and self.worker.isRunning():
+            return
+        jobs: list[Job] = []
+        seen: set[str] = set()
+        for row in self.rows:
+            if row.state == "done" or not row.url():
+                continue
+            try:
+                video_id = extract_video_id(row.url())
+            except TubeScribeError:
+                row.set_state("failed", "Not a YouTube link")
+                continue
+            if video_id in seen:
+                row.set_state("skipped", "Duplicate")
+                continue
+            seen.add(video_id)
+            row.set_state("queued", "Queued")
+            jobs.append(Job(row.row_id, row.url()))
+        if not jobs:
+            self._say("sad", "Give me at least one YouTube link first!")
+            return
+
+        languages = [code.strip() for code in self.lang_edit.text().split(",") if code.strip()]
+        self.settings.setValue("languages", ", ".join(languages))
+        self.settings.setValue("timestamps_v2", self.timestamps.isChecked())
+
+        self.mission_total, self.mission_finished = len(jobs), 0
+        self.mission_successes, self.mission_xp = 0, 0
+        self.mission_bar.setRange(0, self.mission_total)
+        self._update_mission_bar()
+        self._set_running(True)
+        self._say("working")
+
+        self.worker = BatchWorker(jobs, self.folder, languages, self.timestamps.isChecked())
+        self.worker.item_started.connect(self._on_item_started)
+        self.worker.item_info.connect(self._on_item_info)
+        self.worker.item_done.connect(self._on_item_done)
+        self.worker.item_failed.connect(self._on_item_failed)
+        self.worker.finished.connect(self._on_mission_finished)
+        self.worker.start()
+
+    def _stop_mission(self) -> None:
+        if self.worker is not None:
+            self.worker.stop()
+            self.stop_button.setEnabled(False)
+            self._say("idle", "Okay, stopping after this video…")
+
+    def _set_running(self, running: bool) -> None:
+        self.start_button.setEnabled(not running)
+        self.start_button.setText("⏳  WORKING…" if running else "▶  START MISSION")
+        self.stop_button.setEnabled(running)
+
+    def _row(self, row_id: int) -> QueueRow | None:
+        return next((r for r in self.rows if r.row_id == row_id), None)
+
+    def _update_mission_bar(self) -> None:
+        self.mission_bar.setValue(self.mission_finished)
+        self.mission_bar.setFormat(f"{self.mission_finished} / {self.mission_total} videos")
+        self.mission_label.setText(
+            f"Mission progress · {self.mission_successes} saved · +{self.mission_xp} XP this mission"
+        )
+
+    def _on_item_started(self, row_id: int) -> None:
+        row = self._row(row_id)
+        if row:
+            row.set_state("running", "Transcribing…")
+            self.scroll.ensureWidgetVisible(row)
+
+    def _on_item_info(self, row_id: int, info, thumbnail: bytes | None) -> None:
+        row = self._row(row_id)
+        if row:
+            row.set_info(info.title, thumbnail)
+
+    def _on_item_done(self, row_id: int, transcript, path: Path) -> None:
+        self.mission_finished += 1
+        self.mission_successes += 1
+        words = sum(len(s.text.split()) for s in transcript.snippets)
+        last = transcript.snippets[-1]
+        seconds = last.start + last.duration
+        reward = game.record_video(
+            self.stats, words, seconds, transcript.language_code, self.mission_successes, dt.date.today()
+        )
+        self.stats = reward.stats
+        self.settings.setValue("stats", game.stats_to_json(self.stats))
+        self.mission_xp += reward.xp_gained
+
+        row = self._row(row_id)
+        if row:
+            row.set_done(path, f"✓ {compact_number(words)} words · {format_timestamp(seconds)} · +{reward.xp_gained} XP")
+        self._update_mission_bar()
+        self._refresh_hud()
+        self._celebrate(reward)
+
+    def _on_item_failed(self, row_id: int, message: str) -> None:
+        self.mission_finished += 1
+        row = self._row(row_id)
+        if row:
+            row.set_state("failed", "Failed")
+            row.pill.setToolTip(message)
+            row.title.setText(message)
+            row.title.show()
+        self._update_mission_bar()
+        self._say("sad", message)
+        self._mood_timer.start(HAPPY_MOOD_MS)
+
+    def _on_mission_finished(self) -> None:
+        self._set_running(False)
+        self._mood_timer.stop()
+        for row in self.rows:
+            if row.state == "queued":
+                row.set_state("idle", "Ready")
+        failed = self.mission_finished - self.mission_successes
+        if self.mission_successes:
+            extra = f", {failed} failed" if failed else ""
+            self._say("happy", f"Mission complete! {self.mission_successes} saved{extra}, +{self.mission_xp} XP 🎉")
+            if self.mission_successes >= 2:
+                self.confetti.burst(90)
+        else:
+            self._say("sad", "No transcripts this time. Hover a red tag to see why.")
+        self.mission_bar.setFormat(f"Done · {self.mission_successes} / {self.mission_total} saved")
+        if not self._empty_rows():
+            self.add_row()
+
+    # -------------------------------------------------------- game feedback
+
+    def _celebrate(self, reward: game.Reward) -> None:
+        self._say("happy")
+        self._mood_timer.start(HAPPY_MOOD_MS)
+        if reward.new_level:
+            self.confetti.burst()
+            self.toasts.push("⭐", f"LEVEL UP! Level {reward.new_level}", game.level_title(reward.new_level))
+        for achievement in reward.unlocked:
+            self.toasts.push(achievement.emoji, f"Achievement: {achievement.title}", achievement.description)
+
+    def _mood_after_happy(self) -> None:
+        if self.worker is not None and self.worker.isRunning():
+            self._say("working")
+        else:
+            self._say("idle")
+
+    def _say(self, mood: str, text: str | None = None) -> None:
+        self.mascot.set_mood(mood)
+        self.bubble.setText(text or random_quip(mood))
+
+    def _refresh_hud(self) -> None:
+        level, into, needed = game.level_progress(self.stats.xp)
+        self.level_badge.setText(f"LV {level}")
+        self.level_title.setText(game.level_title(level))
+        self.xp_bar.setRange(0, needed)
+        self.xp_bar.setValue(into)
+        self.xp_bar.setFormat(f"{into} / {needed} XP")
+        self.chip_videos.setText(f"🎬 {compact_number(self.stats.videos)} videos")
+        self.chip_words.setText(f"📝 {compact_number(self.stats.words)} words")
+        self.chip_streak.setText(f"🔥 {self.stats.streak}-day streak")
+        self.trophy_button.setText(f"🏅 {len(self.stats.achievements)}/{len(game.ACHIEVEMENTS)}")
+
+    def _show_achievements(self) -> None:
+        AchievementsDialog(self.stats.achievements, self).exec()
+
+    # --------------------------------------------------------------- folder
 
     @staticmethod
     def _default_folder() -> str:
@@ -373,93 +565,25 @@ class MainWindow(QMainWindow):
         self.folder_label.setText(metrics.elidedText(shown, Qt.TextElideMode.ElideMiddle, FOLDER_LABEL_WIDTH))
         self.folder_label.setToolTip(str(folder))
 
-    def _prefill_from_clipboard(self) -> None:
-        text = QGuiApplication.clipboard().text().strip()
-        try:
-            extract_video_id(text)
-        except TubeScribeError:
-            return
-        if "/" in text:
-            self.url_edit.setText(text)
-
-    # --------------------------------------------------------------- actions
-
-    def _paste(self) -> None:
-        self.url_edit.setText(QGuiApplication.clipboard().text().strip())
-        self.url_edit.setFocus()
-
     def _choose_folder(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, "Save transcripts to", str(self.folder))
         if chosen:
             self._set_folder(Path(chosen))
             self.settings.setValue("folder", chosen)
 
-    def _copy(self) -> None:
-        QGuiApplication.clipboard().setText(self.preview.toPlainText())
-        self._set_status("Markdown copied to clipboard.", "#4ade80")
+    def _open_folder(self) -> None:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        open_path(self.folder)
 
-    def _open(self, path: Path | None) -> None:
-        if path is None:
-            return
-        if path.is_dir():
-            path.mkdir(parents=True, exist_ok=True)
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
-
-    def start_fetch(self) -> None:
-        if self.worker is not None and self.worker.isRunning():
-            return
-        url = self.url_edit.text().strip()
-        try:
-            extract_video_id(url)
-        except TubeScribeError as exc:
-            self._set_status(str(exc), "#f87171")
-            self.url_edit.setFocus()
-            return
-
-        languages = [code.strip() for code in self.lang_edit.text().split(",") if code.strip()]
-        self.settings.setValue("languages", ", ".join(languages))
-        self.settings.setValue("timestamps", self.timestamps.isChecked())
-
-        self.saved_path = None
-        self.open_file.setEnabled(False)
-        self.copy_button.setEnabled(False)
-        self.preview.clear()
-        self._set_busy(True)
-
-        self.worker = FetchWorker(url, self.folder, languages, self.timestamps.isChecked())
-        self.worker.progress.connect(lambda text: self._set_status(text, "#facc15"))
-        self.worker.info_ready.connect(self._on_info)
-        self.worker.done.connect(self._on_done)
-        self.worker.failed.connect(self._on_failed)
-        self.worker.finished.connect(lambda: self._set_busy(False))
-        self.worker.start()
-
-    def _on_info(self, info: VideoInfo, thumbnail: bytes | None) -> None:
-        self.thumb.setPixmap(rounded_pixmap(thumbnail))
-        self.video_title.setText(info.title)
-        self.video_channel.setText(info.channel)
-
-    def _on_done(self, transcript: Transcript, path: Path, markdown: str) -> None:
-        self.saved_path = path
-        words = sum(len(s.text.split()) for s in transcript.snippets)
-        last = transcript.snippets[-1]
-        kind = "auto" if transcript.is_generated else "manual"
-        self.chip_lang.setText(f"{transcript.language} · {kind}")
-        self.chip_words.setText(f"{words:,} words")
-        self.chip_length.setText(format_timestamp(last.start + last.duration))
-        for chip in (self.chip_lang, self.chip_words, self.chip_length):
-            chip.show()
-        self.preview.setPlainText(markdown)
-        self.copy_button.setEnabled(True)
-        self.open_file.setEnabled(True)
-        self._set_status(f"Saved <b>{path.name}</b>", "#4ade80")
-
-    def _on_failed(self, message: str) -> None:
-        self._set_status(message, "#f87171")
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "confetti"):
+            self.confetti.setGeometry(self.centralWidget().rect())
 
     def closeEvent(self, event) -> None:
         if self.worker is not None and self.worker.isRunning():
-            self.worker.wait(3000)
+            self.worker.stop()
+            self.worker.wait(5000)
         super().closeEvent(event)
 
 
@@ -469,10 +593,7 @@ def main() -> int:
     app.setDesktopFileName("tubescribe")
     app.setStyle("Fusion")
     app.setWindowIcon(QIcon(str(ICON_PATH)))
-    app.setStyleSheet(STYLE.replace("@CHECK@", CHECK_PATH.as_posix()))
-    font = QFont(app.font())
-    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
-    app.setFont(font)
+    app.setStyleSheet(build_stylesheet(CHECK_PATH.as_posix()))
 
     window = MainWindow()
     if "--smoke-test" in sys.argv:
