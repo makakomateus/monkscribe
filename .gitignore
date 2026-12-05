@@ -3,3 +3,6 @@ __pycache__/
 .pytest_cache/
 .venv/
 *.md.bak
+build/
+dist/
+*.spec

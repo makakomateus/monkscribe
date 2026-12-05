@@ -47,7 +47,8 @@ from tubescribe_core import (
 )
 
 APP_NAME = "TubeScribe"
-APP_DIR = Path(__file__).resolve().parent
+# PyInstaller unpacks bundled files to sys._MEIPASS; otherwise use the script folder.
+APP_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 ICON_PATH = APP_DIR / "assets" / "icon.svg"
 THUMB_SIZE = (208, 117)
 THUMB_RADIUS = 10
@@ -474,6 +475,11 @@ def main() -> int:
     app.setFont(font)
 
     window = MainWindow()
+    if "--smoke-test" in sys.argv:
+        # Used by the release build: proves the bundle starts and finds its assets.
+        import youtube_transcript_api  # noqa: F401 - imported lazily elsewhere, verify it was bundled
+
+        return 0 if not app.windowIcon().isNull() and CHECK_PATH.is_file() else 1
     window.show()
     return app.exec()
 

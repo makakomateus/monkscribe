@@ -13,12 +13,20 @@ Paste a YouTube link, get the whole transcript saved as a clean Markdown file na
 - Thumbnail, word count and length preview, copy-to-clipboard, open file/folder
 - Remembers your save folder and settings
 
-## Requirements
+## Download (Windows)
+
+Grab **TubeScribe.exe** from the [latest release](https://github.com/makakomateus/tubescribe/releases/latest) and double-click it. No install needed.
+
+Windows may show a SmartScreen warning because the app isn't code-signed. Click **More info → Run anyway**.
+
+## Run from source (Linux, macOS, Windows)
+
+### Requirements
 
 - Linux, macOS or Windows
 - [uv](https://docs.astral.sh/uv/) — it installs Python and the dependencies (PySide6, youtube-transcript-api) automatically on first run
 
-## Run it
+### Run it
 
 ```bash
 git clone https://github.com/makakomateus/tubescribe.git
