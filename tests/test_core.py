@@ -12,6 +12,7 @@ from tubescribe_core import (
     TubeScribeError,
     VideoInfo,
     build_markdown,
+    clean_language_name,
     extract_video_id,
     format_timestamp,
     group_paragraphs,
@@ -106,3 +107,8 @@ def test_pick_transcript_prefers_language_then_manual():
     assert pick_transcript(options, ["en"]) == options[2]
     assert pick_transcript(options, ["fr"]) == options[0]
     assert pick_transcript([], ["en"]) is None
+
+
+def test_clean_language_name_drops_auto_generated_suffix():
+    assert clean_language_name("English (auto-generated)") == "English"
+    assert clean_language_name("Portuguese (Brazil)") == "Portuguese (Brazil)"

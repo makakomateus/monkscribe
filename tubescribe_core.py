@@ -165,6 +165,11 @@ def group_paragraphs(snippets: tuple[Snippet, ...] | list[Snippet]) -> list[tupl
     return paragraphs
 
 
+def clean_language_name(name: str) -> str:
+    """youtube-transcript-api appends ' (auto-generated)'; we show that separately."""
+    return re.sub(r"\s*\(auto-generated\)\s*$", "", name, flags=re.IGNORECASE).strip() or name
+
+
 def build_markdown(info: VideoInfo, transcript: Transcript, with_timestamps: bool) -> str:
     kind = "auto-generated" if transcript.is_generated else "manual"
     lines = [
@@ -267,7 +272,7 @@ def fetch_transcript(video_id: str, preferred: list[str]) -> Transcript:
     if not snippets:
         raise TubeScribeError("The transcript for this video is empty.")
     return Transcript(
-        language=chosen.language,
+        language=clean_language_name(chosen.language),
         language_code=chosen.language_code,
         is_generated=chosen.is_generated,
         snippets=snippets,
