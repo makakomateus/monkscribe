@@ -35,9 +35,16 @@ PARAGRAPH_MAX_CHARS = 900
 PARAGRAPH_PAUSE_SECONDS = 2.5
 SENTENCE_END = (".", "!", "?", "…")
 
+# After YouTube blocks the network, wait this long before asking again (unless the user insists).
+BLOCK_COOLDOWN_SECONDS = 30 * 60
+
 
 class MonkScribeError(Exception):
     """An error with a message that is safe to show to the user."""
+
+
+class YouTubeBlockedError(MonkScribeError):
+    """YouTube is temporarily refusing transcript requests from this network (rate limit / IP block)."""
 
 
 @dataclass(frozen=True)
@@ -262,7 +269,21 @@ def fetch_thumbnail(video_id: str) -> bytes | None:
         return None
 
 
-def fetch_transcript(video_id: str, preferred: list[str]) -> Transcript:
+def new_transcript_client():
+    """One client per batch, so a whole batch shares one connection instead of opening one per video."""
+    from youtube_transcript_api import YouTubeTranscriptApi
+
+    return YouTubeTranscriptApi()
+
+
+def block_cooldown_left(blocked_at: float, now: float) -> float:
+    """Seconds left before it's sensible to ask YouTube again after a block (0 when clear)."""
+    if blocked_at <= 0 or now < blocked_at:
+        return 0.0
+    return max(0.0, BLOCK_COOLDOWN_SECONDS - (now - blocked_at))
+
+
+def fetch_transcript(video_id: str, preferred: list[str], client=None) -> Transcript:
     from youtube_transcript_api import (
         IpBlocked,
         NoTranscriptFound,
@@ -274,7 +295,7 @@ def fetch_transcript(video_id: str, preferred: list[str]) -> Transcript:
     )
 
     try:
-        available = list(YouTubeTranscriptApi().list(video_id))
+        available = list((client or YouTubeTranscriptApi()).list(video_id))
         chosen = pick_transcript(available, preferred)
         if chosen is None:
             raise MonkScribeError("This video has no captions, so there is no transcript to grab.")
@@ -286,8 +307,8 @@ def fetch_transcript(video_id: str, preferred: list[str]) -> Transcript:
     except VideoUnavailable:
         raise MonkScribeError("This video is unavailable (private, removed or region-locked).") from None
     except (IpBlocked, RequestBlocked):
-        raise MonkScribeError(
-            "YouTube is blocking requests from your network right now. Try again later or from another connection."
+        raise YouTubeBlockedError(
+            "YouTube is temporarily blocking transcript requests from your network. Try again later."
         ) from None
     except YouTubeTranscriptApiException as exc:
         raise MonkScribeError(f"YouTube refused the request: {type(exc).__name__}") from None

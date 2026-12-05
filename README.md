@@ -60,7 +60,7 @@ All right, so here we are, in front of the elephants...
 ## Limitations
 
 - It uses the video's captions. Videos with captions disabled (and no auto-generated ones) can't be transcribed.
-- YouTube sometimes rate-limits or blocks transcript requests from cloud/VPN IPs. If that happens, try again later or from another connection.
+- YouTube rate-limits transcript requests. MonkScribe spaces videos 4–6 seconds apart, backs off (30 s, 90 s, 3 min) if YouTube starts refusing, then stops and keeps your list instead of hammering it. After a block it suggests a 30-minute cool-down. Cloud servers and VPNs get blocked much more easily than home connections.
 
 ## Tests
 

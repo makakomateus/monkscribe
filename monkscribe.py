@@ -11,8 +11,10 @@
 from __future__ import annotations
 
 import itertools
+import random
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +38,8 @@ from PySide6.QtWidgets import (
 
 from monkscribe_core import (
     MonkScribeError,
+    YouTubeBlockedError,
+    block_cooldown_left,
     build_markdown,
     extract_links,
     extract_video_id,
@@ -43,9 +47,10 @@ from monkscribe_core import (
     fetch_transcript,
     fetch_video_info,
     format_timestamp,
+    new_transcript_client,
     save_markdown,
 )
-from style import BODY_FONT, BODY_PX, MUTED, build_stylesheet
+from style import BODY_FONT, BODY_PX, MUTED, YELLOW, build_stylesheet
 from style import GREEN as SUCCESS
 from style import RED as ERROR
 from widgets import QueueRow, SmokingMomo, open_path
@@ -59,7 +64,12 @@ DEFAULT_LANGUAGES = "en"
 FOLDER_LABEL_WIDTH = 260
 LOGO_SCALE = 4
 FONTS_DIR = APP_DIR / "assets" / "fonts"
-SECONDS_BETWEEN_VIDEOS = 1.0
+# Pacing: YouTube rate-limits fast bursts of transcript requests, so space them out
+# and back off (instead of failing the whole list) when it starts refusing.
+SECONDS_BETWEEN_VIDEOS = 4.0
+EXTRA_RANDOM_SECONDS = 2.0
+BLOCK_RETRY_SECONDS = (30, 90, 180)
+INSIST_WINDOW_SECONDS = 15
 MAX_QUEUE_ROWS = 200
 
 
@@ -80,36 +90,85 @@ class BatchWorker(QThread):
     item_info = Signal(int, object, object)  # row id, VideoInfo, thumbnail bytes
     item_done = Signal(int, object, object)  # row id, Transcript, saved Path
     item_failed = Signal(int, str)
+    cooling_down = Signal(int, int)  # row id, seconds until the retry
+    gave_up = Signal(int, str)  # row id, message: YouTube kept blocking, so the batch stopped here
 
-    def __init__(self, jobs: list[Job], folder: Path, languages: list[str], timestamps: bool) -> None:
+    def __init__(
+        self,
+        jobs: list[Job],
+        folder: Path,
+        languages: list[str],
+        timestamps: bool,
+        between: float = SECONDS_BETWEEN_VIDEOS,
+        jitter: float = EXTRA_RANDOM_SECONDS,
+        retry_delays: tuple[int, ...] = BLOCK_RETRY_SECONDS,
+        tick: float = 1.0,
+    ) -> None:
         super().__init__()
         self._jobs = jobs
         self._folder = folder
         self._languages = languages
         self._timestamps = timestamps
+        self._between = between
+        self._jitter = jitter
+        self._retry_delays = retry_delays
+        self._tick = tick
         self._stop = threading.Event()
+        self._client = None
 
     def stop(self) -> None:
         self._stop.set()
 
     def run(self) -> None:
         for index, job in enumerate(self._jobs):
-            if self._stop.is_set() or (index and self._stop.wait(SECONDS_BETWEEN_VIDEOS)):
+            if self._stop.is_set():
                 return
-            self.item_started.emit(job.row_id)
+            if index and self._stop.wait(self._between + random.uniform(0, self._jitter)):
+                return
+            if not self._process(job):
+                return
+
+    def _process(self, job: Job) -> bool:
+        """Transcribe one video, backing off while YouTube blocks us. False means stop the batch."""
+        self.item_started.emit(job.row_id)
+        for delay in (*self._retry_delays, None):
             try:
-                video_id = extract_video_id(job.url)
-                info = fetch_video_info(video_id)
-                self.item_info.emit(job.row_id, info, fetch_thumbnail(video_id))
-                transcript = fetch_transcript(video_id, self._languages)
-                path = save_markdown(self._folder, info, build_markdown(info, transcript, self._timestamps))
-                self.item_done.emit(job.row_id, transcript, path)
+                self._transcribe(job)
+                return True
+            except YouTubeBlockedError as exc:
+                if delay is None:
+                    self.gave_up.emit(job.row_id, str(exc))
+                    return False
+                if not self._count_down(job.row_id, delay):
+                    return False
             except MonkScribeError as exc:
                 self.item_failed.emit(job.row_id, str(exc))
+                return True
             except OSError as exc:
                 self.item_failed.emit(job.row_id, f"Couldn't save or download: {exc.strerror or exc}")
+                return True
             except Exception as exc:  # noqa: BLE001 - one bad video must not stop the rest
                 self.item_failed.emit(job.row_id, f"Unexpected error: {exc}")
+                return True
+        return True
+
+    def _count_down(self, row_id: int, seconds: int) -> bool:
+        for left in range(seconds, 0, -1):
+            self.cooling_down.emit(row_id, left)
+            if self._stop.wait(self._tick):
+                return False
+        self.item_started.emit(row_id)
+        return True
+
+    def _transcribe(self, job: Job) -> None:
+        video_id = extract_video_id(job.url)
+        info = fetch_video_info(video_id)
+        self.item_info.emit(job.row_id, info, fetch_thumbnail(video_id))
+        if self._client is None:
+            self._client = new_transcript_client()
+        transcript = fetch_transcript(video_id, self._languages, self._client)
+        path = save_markdown(self._folder, info, build_markdown(info, transcript, self._timestamps))
+        self.item_done.emit(job.row_id, transcript, path)
 
 
 class MainWindow(QMainWindow):
@@ -122,6 +181,8 @@ class MainWindow(QMainWindow):
         self.run_total = 0
         self.run_finished = 0
         self.run_saved = 0
+        self.run_blocked = False
+        self._insist_until = 0.0
 
         self.setWindowTitle(APP_NAME)
         self.resize(1000, 700)
@@ -362,12 +423,15 @@ class MainWindow(QMainWindow):
         if not jobs:
             self._set_status("Add at least one YouTube link.", ERROR)
             return
+        if not self._cooldown_allows_start(jobs):
+            return
 
         languages = [code.strip() for code in self.lang_edit.text().split(",") if code.strip()]
         self.settings.setValue("languages", ", ".join(languages))
         self.settings.setValue("timestamps_v2", self.timestamps.isChecked())
 
         self.run_total, self.run_finished, self.run_saved = len(jobs), 0, 0
+        self.run_blocked = False
         self.progress.setRange(0, self.run_total)
         self.progress.setValue(0)
         self.progress.show()
@@ -379,8 +443,28 @@ class MainWindow(QMainWindow):
         self.worker.item_info.connect(self._on_item_info)
         self.worker.item_done.connect(self._on_item_done)
         self.worker.item_failed.connect(self._on_item_failed)
+        self.worker.cooling_down.connect(self._on_cooling_down)
+        self.worker.gave_up.connect(self._on_gave_up)
         self.worker.finished.connect(self._on_finished)
         self.worker.start()
+
+    def _cooldown_allows_start(self, jobs: list[Job]) -> bool:
+        """After a recent block, ask for a second press instead of hitting YouTube again right away."""
+        left = block_cooldown_left(self.settings.value("blocked_at", 0.0, type=float), time.time())
+        if left <= 0 or self._insist_until > time.time():
+            self._insist_until = 0.0
+            return True
+        for row in self.rows:
+            if row.state == "queued":
+                row.set_state("idle", "")
+        self._insist_until = time.time() + INSIST_WINDOW_SECONDS
+        minutes = max(1, round(left / 60))
+        self._set_status(
+            f"YouTube blocked your network recently. Waiting about {minutes} more min avoids a longer block. "
+            "Press Transcribe again to try anyway.",
+            YELLOW,
+        )
+        return False
 
     def _stop(self) -> None:
         if self.worker is not None:
@@ -415,6 +499,7 @@ class MainWindow(QMainWindow):
             row.set_info(info.title, thumbnail)
 
     def _on_item_done(self, row_id: int, transcript, path: Path) -> None:
+        self.settings.setValue("blocked_at", 0.0)
         self.run_finished += 1
         self.run_saved += 1
         words = sum(len(s.text.split()) for s in transcript.snippets)
@@ -435,12 +520,33 @@ class MainWindow(QMainWindow):
             row.title.show()
         self._update_progress()
 
+    def _on_cooling_down(self, row_id: int, seconds_left: int) -> None:
+        row = self._row(row_id)
+        if row:
+            row.set_state("running", f"Retry in {seconds_left}s")
+        self._set_status(f"YouTube is rate-limiting your network. Waiting {seconds_left}s before retrying…", YELLOW)
+
+    def _on_gave_up(self, row_id: int, message: str) -> None:
+        self.run_blocked = True
+        self.settings.setValue("blocked_at", time.time())
+        row = self._row(row_id)
+        if row:
+            row.set_state("failed", "Blocked")
+            row.status.setToolTip(message)
+
     def _on_finished(self) -> None:
         self._set_running(False)
         self.progress.setValue(self.run_finished)
         for row in self.rows:
             if row.state == "queued":
                 row.set_state("idle", "")
+        if self.run_blocked:
+            self._set_status(
+                f"Saved {self.run_saved}. YouTube is still blocking your network, so I stopped. "
+                "Your list is kept: press Transcribe again later.",
+                ERROR,
+            )
+            return
         failed = self.run_finished - self.run_saved
         summary = f"Saved {self.run_saved} of {self.run_total}."
         if failed:
