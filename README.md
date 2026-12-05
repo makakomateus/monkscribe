@@ -17,7 +17,7 @@ Paste a pile of YouTube links, press **Transcribe**, and get every video's full 
 
 ## Download (Windows)
 
-Grab **MonkScribe.exe** from the [latest release](https://github.com/makakomateus/tubescribe/releases/latest) and double-click it. No install needed.
+Grab **MonkScribe.exe** from the [latest release](https://github.com/makakomateus/monkscribe/releases/latest) and double-click it. No install needed.
 
 Windows may show a SmartScreen warning because the app isn't code-signed. Click **More info → Run anyway**.
 
@@ -31,8 +31,8 @@ Windows may show a SmartScreen warning because the app isn't code-signed. Click 
 ### Run it
 
 ```bash
-git clone https://github.com/makakomateus/tubescribe.git
-cd tubescribe
+git clone https://github.com/makakomateus/monkscribe.git
+cd monkscribe
 uv run --script monkscribe.py
 ```
 
