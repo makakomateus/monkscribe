@@ -2,7 +2,7 @@
 
 Paste a pile of YouTube links, press **Transcribe**, and get every video's full transcript saved as its own clean Markdown file. Retro pixel look, starring Momo.
 
-![MonkScribe screenshot](assets/screenshot.png)
+![MonkScribe screenshot](assets/monkscribe-screenshot.png)
 
 ## Features
 
