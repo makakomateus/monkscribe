@@ -235,7 +235,7 @@ class MainWindow(QMainWindow):
         head.addStretch(1)
         head.setSpacing(10)
         clear = QPushButton("Clear finished")
-        clear.setToolTip("Remove finished and skipped videos from the list")
+        clear.setToolTip("Remove finished videos from the list")
         paste = QPushButton("Paste links")
         paste.setToolTip("Add every YouTube link on your clipboard")
         add = QPushButton("+ Add video", objectName="add")
@@ -391,7 +391,7 @@ class MainWindow(QMainWindow):
             self.rows[index + 1].edit.setFocus()
 
     def _clear_finished(self) -> None:
-        for row in [r for r in self.rows if r.state in ("done", "skipped")]:
+        for row in [r for r in self.rows if r.state == "done"]:
             self._remove_row(row)
 
     def _prefill_from_clipboard(self) -> None:
@@ -404,20 +404,17 @@ class MainWindow(QMainWindow):
     def start(self) -> None:
         if self.worker is not None and self.worker.isRunning():
             return
+        # Every link is transcribed on every press: repeats and already-finished rows included.
         jobs: list[Job] = []
-        seen: set[str] = set()
         for row in self.rows:
-            if row.state == "done" or not row.url():
+            if not row.url():
                 continue
+            row.reset()
             try:
-                video_id = extract_video_id(row.url())
+                extract_video_id(row.url())
             except MonkScribeError:
                 row.set_state("failed", "Not a YouTube link")
                 continue
-            if video_id in seen:
-                row.set_state("skipped", "Duplicate")
-                continue
-            seen.add(video_id)
             row.set_state("queued", "Waiting")
             jobs.append(Job(row.row_id, row.url()))
         if not jobs:

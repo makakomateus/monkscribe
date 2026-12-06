@@ -27,7 +27,6 @@ STATE_COLORS = {
     "running": YELLOW,
     "done": GREEN,
     "failed": RED,
-    "skipped": FAINT,
 }
 
 _STYLE = Template(

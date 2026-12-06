@@ -6,7 +6,7 @@ Paste a pile of YouTube links, press **Transcribe**, and get every video's full 
 
 ## Features
 
-- Queue as many videos as you like with **+ Add video**, or paste a whole list of links at once (into any row, or with **Paste links**). Duplicates and bad links are flagged.
+- Queue as many videos as you like with **+ Add video**, or paste a whole list of links at once (into any row, or with **Paste links**). Every link is transcribed each time you press Transcribe, even repeats; bad links are flagged.
 - Every video becomes its own `<Video Title>.md` in one folder, with the channel and link at the top and the transcript in readable paragraphs.
 - Works with `watch?v=`, `youtu.be`, Shorts, live and embed links.
 - Optional plain `[mm:ss]` timestamps per paragraph (off by default).
